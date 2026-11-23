@@ -4,7 +4,7 @@
 #
 # Run from repo root after exporting the data:
 #   .venv/bin/python examples/export_r_table_data.py
-#   Rscript r/def_on_off_table.R                  # defaults: 2026-27, min 150 minutes, top 10
+#   Rscript r/def_on_off_table.R                  # defaults: 2026-27, min 250 minutes, top 10
 #   Rscript r/def_on_off_table.R 2026-27 200 15
 #   Rscript r/def_on_off_table.R --rookies        # rookies only, default min 100 minutes
 #   Rscript r/def_on_off_table.R --rookies --by-minutes   # the 10 rookies with the most minutes,
@@ -17,7 +17,7 @@ rookies <- "--rookies" %in% args
 by_minutes <- "--by-minutes" %in% args
 args <- setdiff(args, c("--rookies", "--by-minutes"))
 season <- if (length(args) >= 1) args[1] else "2026-27"
-min_min <- if (length(args) >= 2) as.integer(args[2]) else if (by_minutes) 0L else if (rookies) 100L else 150L
+min_min <- if (length(args) >= 2) as.integer(args[2]) else if (by_minutes) 0L else if (rookies) 100L else 250L
 top_n <- if (length(args) >= 3) as.integer(args[3]) else 10L
 
 path <- sprintf("r/data/on_off_%s.csv", season)
