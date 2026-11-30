@@ -14,6 +14,7 @@ from nba_api.stats.endpoints import (
     LeagueDashPlayerStats,
     LeagueDashPtDefend,
     LeagueDashPtStats,
+    LeagueDashTeamClutch,
     LeagueDashTeamStats,
     LeagueGameFinder,
     LeagueHustleStatsPlayer,
@@ -397,7 +398,8 @@ def get_assist_pairs(
     refresh: bool = False,
 ) -> pd.DataFrame:
     """
-    One row per assisted field goal: GAME_ID, TEAM_ID, SCORER_ID, ASSISTER_ID, SHOT_VALUE.
+    One row per assisted field goal: GAME_ID, TEAM_ID, SCORER_ID, ASSISTER_ID, SHOT_VALUE,
+    ACTION_NUMBER (joins to ShotChartDetail GAME_EVENT_ID for the shot location).
 
     PlayByPlayV3 only names the assister by last name inside the description
     ("... (Suggs 2 AST)"), so it's resolved against the players who logged an
@@ -408,7 +410,7 @@ def get_assist_pairs(
     key = f"assist_pairs_{season}_{season_type.replace(' ', '_')}"
     path = cache_path(key)
     cached = None if refresh else load_from_cache(path)
-    if cached is not None:
+    if cached is not None and "ACTION_NUMBER" in cached.columns:
         return cached
 
     ast_pattern = re.compile(r"\(([^()]+?)\s+\d+\s+AST\)")
@@ -431,6 +433,7 @@ def get_assist_pairs(
                 "SCORER_ID": int(shot["personId"]),
                 "ASSISTER_ID": _resolve_assister(m.group(1).strip(), roster),
                 "SHOT_VALUE": int(shot["shotValue"]),
+                "ACTION_NUMBER": int(shot["actionNumber"]),  # == ShotChartDetail GAME_EVENT_ID
             })
 
     df = pd.DataFrame(rows).astype({"ASSISTER_ID": "Int64"})
@@ -511,20 +514,37 @@ def get_team_ratings(
     season: str,
     season_type: str,
     refresh: bool = False,
+    clutch: bool = False,
 ) -> pd.DataFrame:
-    """Advanced team stats, one row per team (OFF_RATING, DEF_RATING, NET_RATING, POSS, ...)."""
-    key = f"team_ratings_{season}_{season_type.replace(' ', '_')}"
+    """
+    Advanced team stats, one row per team (OFF_RATING, DEF_RATING, NET_RATING, POSS, ...).
+    With clutch=True, only clutch time (last 5 minutes, score within 5 points).
+    """
+    prefix = "team_clutch_ratings" if clutch else "team_ratings"
+    key = f"{prefix}_{season}_{season_type.replace(' ', '_')}"
     path = cache_path(key)
     cached = None if refresh else load_from_cache(path)
     if cached is not None:
         return cached
 
-    result = _sleep_and_fetch(
-        LeagueDashTeamStats,
-        season=season,
-        season_type_all_star=season_type,
-        measure_type_detailed_defense="Advanced",
-    )
+    if clutch:
+        result = _sleep_and_fetch(
+            LeagueDashTeamClutch,
+            season=season,
+            season_type_all_star=season_type,
+            measure_type_detailed_defense="Advanced",
+            clutch_time="Last 5 Minutes",
+            ahead_behind="Ahead or Behind",
+            point_diff=5,
+            timeout=60,
+        )
+    else:
+        result = _sleep_and_fetch(
+            LeagueDashTeamStats,
+            season=season,
+            season_type_all_star=season_type,
+            measure_type_detailed_defense="Advanced",
+        )
     df = result.get_data_frames()[0]
     df = df.merge(pd.DataFrame(teams.get_teams())[["id", "abbreviation"]],
                   left_on="TEAM_ID", right_on="id").drop(columns="id")
@@ -786,6 +806,29 @@ def get_matchup_defense(
     return df
 
 
+def _get_lineups(season: str, season_type: str, size: int, key: str, refresh: bool) -> pd.DataFrame:
+    """Advanced totals for every `size`-man group, with PLAYER1_ID..PLAYERn_ID parsed from GROUP_ID."""
+    path = cache_path(key)
+    cached = None if refresh else load_from_cache(path)
+    if cached is not None:
+        return cached
+
+    df = _sleep_and_fetch(
+        LeagueDashLineups,
+        season=season,
+        season_type_all_star=season_type,
+        group_quantity=size,
+        measure_type_detailed_defense="Advanced",
+        per_mode_detailed="Totals",
+        timeout=60,
+    ).get_data_frames()[0]
+    ids = df["GROUP_ID"].str.strip("-").str.split("-", expand=True).astype(int)
+    for i in range(size):
+        df[f"PLAYER{i + 1}_ID"] = ids[i]
+    save_to_cache(df, path)
+    return df
+
+
 def get_two_man_lineups(
     season: str,
     season_type: str,
@@ -796,25 +839,22 @@ def get_two_man_lineups(
     POSS, OFF_RATING / DEF_RATING / NET_RATING with both on the court. PLAYER1_ID /
     PLAYER2_ID are parsed from GROUP_ID ("-id1-id2-").
     """
-    key = f"two_man_lineups_{season}_{season_type.replace(' ', '_')}"
-    path = cache_path(key)
-    cached = None if refresh else load_from_cache(path)
-    if cached is not None:
-        return cached
+    return _get_lineups(season, season_type, 2,
+                        f"two_man_lineups_{season}_{season_type.replace(' ', '_')}", refresh)
 
-    df = _sleep_and_fetch(
-        LeagueDashLineups,
-        season=season,
-        season_type_all_star=season_type,
-        group_quantity=2,
-        measure_type_detailed_defense="Advanced",
-        per_mode_detailed="Totals",
-        timeout=60,
-    ).get_data_frames()[0]
-    ids = df["GROUP_ID"].str.strip("-").str.split("-", expand=True).astype(int)
-    df["PLAYER1_ID"], df["PLAYER2_ID"] = ids[0], ids[1]
-    save_to_cache(df, path)
-    return df
+
+def get_three_man_lineups(
+    season: str,
+    season_type: str,
+    refresh: bool = False,
+) -> pd.DataFrame:
+    """
+    Advanced stats for every three-man combination, one row per trio-team: total MIN,
+    POSS, OFF_RATING / DEF_RATING / NET_RATING with all three on the court.
+    PLAYER1_ID..PLAYER3_ID are parsed from GROUP_ID ("-id1-id2-id3-").
+    """
+    return _get_lineups(season, season_type, 3,
+                        f"three_man_lineups_{season}_{season_type.replace(' ', '_')}", refresh)
 
 
 # ESPN's logo slugs where they differ from the NBA abbreviation

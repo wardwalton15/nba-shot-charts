@@ -3,14 +3,14 @@
 #
 # Run from repo root after exporting the data:
 #   .venv/bin/python examples/export_r_table_data.py
-#   Rscript r/rim_defense_table.R              # defaults: 2026-27, min 45 shots defended, top 10
+#   Rscript r/rim_defense_table.R              # defaults: 2026-27, min 60 shots defended, top 10
 #   Rscript r/rim_defense_table.R 2026-27 60 15
 
 source("r/gt_helpers.R")
 
 args <- commandArgs(trailingOnly = TRUE)
 season <- if (length(args) >= 1) args[1] else "2026-27"
-min_dfga <- if (length(args) >= 2) as.integer(args[2]) else 45L
+min_dfga <- if (length(args) >= 2) as.integer(args[2]) else 60L
 top_n <- if (length(args) >= 3) as.integer(args[3]) else 10L
 
 path <- sprintf("r/data/rim_defense_%s.csv", season)

@@ -4,14 +4,14 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from .data.fetcher import (get_assist_shots, get_game_box, get_game_shots, get_league_averages, get_league_shots, get_player_headshot, get_player_id,
+from .data.fetcher import (get_assist_pairs, get_assist_shots, get_game_box, get_game_shots, get_league_averages, get_league_shots, get_player_headshot, get_player_id,
                            get_player_scoring, get_shot_chart,
                            get_team_games, get_team_id, get_team_logo, get_team_ratings, get_team_scoring_runs,
                            get_team_shooting, get_team_shot_chart)
 from .plotter import (efficiency_diff_chart, freq_diff_chart, game_shot_card, hexbin_shot_chart,
                       mystery_shot_card,
                       scatter_shot_chart, smooth_efficiency_diff_chart, smooth_freq_diff_chart,
-                      pace_three_rate_chart, scoring_breakdown_chart, scoring_runs_chart, team_tiers_chart, three_point_zone_chart, three_rate_chart,
+                      pace_three_rate_chart, scoring_breakdown_chart, scoring_runs_chart, CLUTCH_TIERS, team_tiers_chart, three_point_zone_chart, three_rate_chart,
                       volume_efficiency_chart)
 from .plotter import leader_zone_index
 from .plotter import zone_leaders_chart as plotter_zone_leaders_chart
@@ -337,11 +337,13 @@ def team_ratings_chart(
     as_of: datetime.date | None = None,
     credit: str = "",
     refresh: bool = False,
+    clutch: bool = False,
     save_path: str | None = None,
 ) -> tuple[plt.Figure, plt.Axes]:
     """
     League-wide tiers chart: every team's offensive vs. defensive rating, with
-    diagonal bands grouping teams by net rating.
+    diagonal bands grouping teams by net rating. With clutch=True, ratings cover
+    clutch time only (last 5 minutes, score within 5 points).
 
     Args:
         season:      NBA season string, e.g. "2026-27"
@@ -349,12 +351,13 @@ def team_ratings_chart(
         as_of:       Date for the "ENTERING ..." banner; defaults to today
         credit:      Byline in the bottom-right corner
         refresh:     Re-fetch instead of using the cache (use for an in-progress season)
+        clutch:      Only clutch-time possessions (last 5 min, within 5 points)
         save_path:   File path to save PNG; if None, calls plt.show()
 
     Returns:
         (fig, ax)
     """
-    df = get_team_ratings(season, season_type, refresh=refresh)
+    df = get_team_ratings(season, season_type, refresh=refresh, clutch=clutch)
     logos = {abbr: get_team_logo(abbr) for abbr in df["abbreviation"]}
 
     # Possession-weighted, so it's the true league points per 100
@@ -364,10 +367,19 @@ def team_ratings_chart(
     tag = f"ENTERING {as_of.strftime('%b').upper()} {as_of.day}"
     gp_lo, gp_hi = int(df["GP"].min()), int(df["GP"].max())
     games = f"{gp_lo}" if gp_lo == gp_hi else f"{gp_lo}–{gp_hi}"
-    note = (f"Points scored / allowed per 100 possessions, {season} {season_type.lower()}"
-            f" ({games} games per team).\nNet rating = offensive rating − defensive rating.")
+    if clutch:
+        poss_lo, poss_hi = int(df["POSS"].min()), int(df["POSS"].max())
+        note = (f"Points scored / allowed per 100 clutch possessions (last 5 min, score within 5),"
+                f"\n{season} {season_type.lower()} ({games} clutch games, {poss_lo}–{poss_hi}"
+                f" possessions per team). Net rating = ORtg − DRtg.")
+        title = "NBA CLUTCH TIERS"
+    else:
+        note = (f"Points scored / allowed per 100 possessions, {season} {season_type.lower()}"
+                f" ({games} games per team).\nNet rating = offensive rating − defensive rating.")
+        title = "NBA TEAM TIERS"
 
     fig, ax = team_tiers_chart(df, logos, league_avg, tag, note=note, credit=credit,
+                               title=title, tiers=CLUTCH_TIERS if clutch else None,
                                save_path=save_path)
     if save_path is None:
         plt.show()
@@ -377,7 +389,7 @@ def team_ratings_chart(
 def scorer_volume_efficiency_chart(
     season: str,
     season_type: str = "Regular Season",
-    min_fga: int = 75,
+    min_fga: int = 150,
     outlier_dist: float = 1.75,
     usg_floor: float = 0.30,
     ts_floor: float = 0.64,
@@ -633,6 +645,87 @@ def zone_leaders_chart(
         plt.show()
     return fig, ax
 
+
+
+def zone_assist_leaders_chart(
+    season: str,
+    season_type: str = "Regular Season",
+    as_of: datetime.date | None = None,
+    credit: str = "",
+    refresh: bool = False,
+    save_path: str | None = None,
+) -> tuple[plt.Figure, plt.Axes]:
+    """
+    Half-court split into 11 zones, each showing the player who assisted on the most
+    made field goals from there (zone = where the shot was taken), with the teammate
+    he set up most often in that zone. Ties go to the passer with more distinct targets.
+
+    Args:
+        season:      NBA season string, e.g. "2026-27"
+        season_type: "Regular Season" or "Playoffs"
+        as_of:       Date for the "ENTERING ..." banner; defaults to today
+        credit:      Byline in the bottom-right corner
+        refresh:     Re-fetch instead of using the cache (use for an in-progress season)
+        save_path:   File path to save PNG; if None, calls plt.show()
+
+    Returns:
+        (fig, ax)
+    """
+    from nba_api.stats.static import players as static_players
+
+    shots = get_league_shots(season, season_type, refresh=refresh)
+    pairs = get_assist_pairs(season, season_type, refresh=refresh)
+    unresolved = int(pairs["ASSISTER_ID"].isna().sum())
+    pairs = pairs.dropna(subset=["ASSISTER_ID"]).astype({"ASSISTER_ID": int})
+
+    made = shots[shots["SHOT_MADE_FLAG"] == 1].copy()
+    made["ZONE"] = leader_zone_index(made)
+    made["GAME_ID"] = made["GAME_ID"].astype(str)
+    pairs["GAME_ID"] = pairs["GAME_ID"].astype(str)
+    df = pairs.merge(made[["GAME_ID", "GAME_EVENT_ID", "ZONE"]],
+                     left_on=["GAME_ID", "ACTION_NUMBER"], right_on=["GAME_ID", "GAME_EVENT_ID"])
+    df = df[df["ZONE"] >= 0]
+
+    names = dict(zip(shots["PLAYER_ID"], shots["PLAYER_NAME"]))
+
+    def name(pid: int) -> str:
+        if pid in names:
+            return names[pid]
+        info = static_players.find_player_by_id(int(pid))
+        return info["full_name"] if info else str(pid)
+
+    totals = (df.groupby(["ZONE", "ASSISTER_ID"])
+              .agg(AST=("SCORER_ID", "size"), TARGETS=("SCORER_ID", "nunique"))
+              .reset_index()
+              .sort_values(["ZONE", "AST", "TARGETS"], ascending=[True, False, False]))
+    by_target = df.groupby(["ZONE", "ASSISTER_ID", "SCORER_ID"]).size()
+
+    rows = []
+    for zone, grp in totals.groupby("ZONE"):
+        first, second = grp.iloc[0], grp.iloc[1]
+        targets = by_target.loc[(zone, first["ASSISTER_ID"])].sort_values(ascending=False)
+        rows.append({"ZONE": zone, "PLAYER_ID": int(first["ASSISTER_ID"]),
+                     "PLAYER_NAME": name(first["ASSISTER_ID"]), "AST": int(first["AST"]),
+                     "TOP_TARGET": name(targets.index[0]), "TOP_TARGET_AST": int(targets.iloc[0]),
+                     "RUNNER_UP": name(second["ASSISTER_ID"]),
+                     "RUNNER_UP_AST": int(second["AST"])})
+    leaders = pd.DataFrame(rows).sort_values("ZONE").reset_index(drop=True)
+    headshots = {pid: get_player_headshot(pid) for pid in leaders["PLAYER_ID"].unique()}
+
+    as_of = as_of or datetime.date.today()
+    tag = f"ENTERING {as_of.strftime('%b').upper()} {as_of.day}"
+    note = (f"{season} {season_type.lower()}, {shots['GAME_ID'].nunique()} games. Zone = where"
+            " the shot was taken. Top target = his most-assisted teammate there.\n"
+            f"Ties go to the passer with more distinct targets. {unresolved} assists"
+            " couldn't be matched to a passer and are left out.")
+
+    fig, ax = plotter_zone_leaders_chart(leaders, headshots, tag, season, note=note,
+                                         credit=credit, title="WHO FEEDS EACH ZONE",
+                                         subtitle="MOST ASSISTS BY SHOT ZONE",
+                                         save_path=save_path)
+    if save_path is None:
+        plt.show()
+    return fig, ax
 
 def team_leading_scorer_breakdown_chart(
     season: str,

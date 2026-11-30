@@ -10,6 +10,7 @@ Export data for the R/gt tables in r/:
   - r/data/rim_defense_<season>.csv       defended FG% on shots within 6 ft, per closest defender
   - r/data/matchup_defense_<season>.csv   opponent FGM/FGA and 3PM/3PA in tracked matchups, per defender
   - r/data/two_man_<season>.csv           net rating with each two-man pair on the court together
+  - r/data/three_man_<season>.csv         net rating with each three-man trio on the court together
   - r/data/isolation_<season>.csv         Synergy isolation totals per player
   - r/data/clutch_<season>.csv            box-score totals in clutch time (last 5 min, within 5 pts)
   - r/data/wide_open_<season>.csv         shooting with no defender within 6 ft, plus all-shot 3PM/3PA
@@ -30,7 +31,7 @@ from nba_api.stats.endpoints import LeagueDashPlayerStats
 from nba_shot_charts.data.fetcher import (
     _sleep_and_fetch, get_assist_pairs, get_clutch_stats, get_dribble_shooting, get_hustle_stats,
     get_play_type_stats, get_player_on_off, get_matchup_defense, get_player_scoring,
-    get_possession_tracking, get_rim_defense, get_two_man_lineups, get_wide_open_shooting,
+    get_possession_tracking, get_rim_defense, get_three_man_lineups, get_two_man_lineups, get_wide_open_shooting,
 )
 
 OUT_DIR = Path(__file__).parent.parent / "r" / "data"
@@ -141,6 +142,18 @@ def main():
     two_man[two_man_cols].sort_values("NET_RATING", ascending=False).to_csv(two_man_path, index=False)
     print(f"Wrote {two_man_path} ({len(two_man)} pairs, "
           f"{two_man[['PLAYER1_NAME', 'PLAYER2_NAME']].isna().any(axis=1).sum()} with a missing name)")
+
+    three_man = get_three_man_lineups(args.season, args.season_type, refresh=refresh)
+    for i in (1, 2, 3):
+        three_man[f"PLAYER{i}_NAME"] = three_man[f"PLAYER{i}_ID"].map(names)
+    three_name_cols = ["PLAYER1_NAME", "PLAYER2_NAME", "PLAYER3_NAME"]
+    three_man_cols = ["TEAM_ID", "TEAM_ABBREVIATION", "PLAYER1_ID", "PLAYER1_NAME", "PLAYER2_ID", "PLAYER2_NAME",
+                      "PLAYER3_ID", "PLAYER3_NAME", "GP", "W", "L", "MIN", "POSS", "OFF_RATING", "DEF_RATING",
+                      "NET_RATING"]
+    three_man_path = OUT_DIR / f"three_man_{args.season}.csv"
+    three_man[three_man_cols].sort_values("NET_RATING", ascending=False).to_csv(three_man_path, index=False)
+    print(f"Wrote {three_man_path} ({len(three_man)} trios, "
+          f"{three_man[three_name_cols].isna().any(axis=1).sum()} with a missing name)")
 
 
     iso = get_play_type_stats("Isolation", args.season, args.season_type, refresh=refresh)

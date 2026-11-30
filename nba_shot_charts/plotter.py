@@ -571,6 +571,14 @@ _TIERS = [
     ("SHAKY", -10, "#f0e3cf", "#8a6236"),
     ("STRUGGLING", -np.inf, "#eed8d4", "#9a4a48"),
 ]
+# Clutch samples are tiny, so net ratings swing far wider; same tiers, wider cutoffs
+CLUTCH_TIERS = [
+    ("ELITE", 25, "#cfe3d8", "#2e6b52"),
+    ("STRONG", 10, "#e1e8d3", "#5b6b3a"),
+    ("MIDDLE", -10, "#e8e4dc", "#666666"),
+    ("SHAKY", -25, "#f0e3cf", "#8a6236"),
+    ("STRUGGLING", -np.inf, "#eed8d4", "#9a4a48"),
+]
 _TIER_BG = "#f6f2ea"
 _TIER_INK = "#222222"
 _TIER_ACCENT = "#2e7656"
@@ -602,6 +610,8 @@ def team_tiers_chart(
     tag: str,
     note: str = "",
     credit: str = "",
+    title: str = "NBA TEAM TIERS",
+    tiers: list | None = None,
     fig_size: tuple = (9, 16),
     logo_in: float = 0.5,
     save_path: str | None = None,
@@ -620,6 +630,8 @@ def team_tiers_chart(
     from matplotlib.offsetbox import AnnotationBbox, OffsetImage
     from matplotlib.patches import Rectangle
 
+    tiers = tiers or _TIERS
+
     plt.rcParams["font.family"] = ["Arial", "DejaVu Sans"]  # DejaVu covers the ↗
     fig = plt.figure(figsize=fig_size, facecolor=_TIER_BG)
 
@@ -628,7 +640,7 @@ def team_tiers_chart(
                                  fc=_TIER_ACCENT, ec="none"))
     fig.text(0.205, 0.963, tag, ha="center", va="center", fontsize=15,
              fontweight="bold", color="white")
-    fig.text(0.06, 0.905, "NBA TEAM TIERS", ha="left", va="center", fontsize=46,
+    fig.text(0.06, 0.905, title, ha="left", va="center", fontsize=46,
              fontweight="bold", color=_TIER_INK)
     fig.add_artist(plt.Line2D([0.06, 0.94], [0.866, 0.866], color="#cfc8ba", lw=1))
     fig.text(0.065, 0.845, "RATING / 100 POSS.", ha="left", va="center", fontsize=13,
@@ -653,8 +665,8 @@ def team_tiers_chart(
 
     # Tier bands: net = ORtg - DRtg, so each boundary is the line DRtg = ORtg - bound
     xs = np.array([lo.min() - 50, hi.max() + 50])
-    bounds = [np.inf] + [t[1] for t in _TIERS]
-    for (_, floor, fill, _), ceiling in zip(_TIERS, bounds):
+    bounds = [np.inf] + [t[1] for t in tiers]
+    for (_, floor, fill, _), ceiling in zip(tiers, bounds):
         ax.fill_between(xs, xs - np.clip(ceiling, -100, 100), xs - np.clip(floor, -100, 100),
                         color=fill, lw=0, zorder=0)
         if np.isfinite(floor):
@@ -693,7 +705,7 @@ def team_tiers_chart(
     fig.text(0.065, 0.2, "TIERS BY NET RATING", ha="left", va="center", fontsize=14,
              fontweight="bold", color=_TIER_INK)
     box_w, gap = 0.162, 0.0125
-    for i, ((label, floor, fill, ink), ceiling) in enumerate(zip(_TIERS, bounds)):
+    for i, ((label, floor, fill, ink), ceiling) in enumerate(zip(tiers, bounds)):
         x0 = 0.062 + i * (box_w + gap)
         fig.patches.append(Rectangle((x0, 0.157), box_w, 0.026, transform=fig.transFigure,
                                      fc=fill, ec="none"))
@@ -1520,6 +1532,8 @@ def zone_leaders_chart(
     season: str,
     note: str = "",
     credit: str = "",
+    title: str = "WHO OWNS EACH ZONE",
+    subtitle: str = "MOST MADE FIELD GOALS BY ZONE",
     fig_size: tuple = (9, 16),
     head_in: float = 1.02,
     save_path: str | None = None,
@@ -1530,7 +1544,9 @@ def zone_leaders_chart(
 
     Args:
         leaders:    One row per zone, in _LEADER_ZONES order, with PLAYER_ID,
-                    PLAYER_NAME, TEAM, FGM, FGA, RUNNER_UP, RUNNER_UP_FGM
+                    PLAYER_NAME, TEAM, FGM, FGA, RUNNER_UP, RUNNER_UP_FGM.
+                    Assist mode: AST, TOP_TARGET, TOP_TARGET_AST, RUNNER_UP,
+                    RUNNER_UP_AST instead of the FGM/FGA columns.
         headshots:  PLAYER_ID -> RGBA array
         tag:        Text for the banner above the title, e.g. "ENTERING NOV 10"
         season:     Shown top-right, e.g. "2026-27"
@@ -1548,10 +1564,10 @@ def zone_leaders_chart(
                                  fc=_TIER_ACCENT, ec="none"))
     fig.text(0.205, 0.963, tag, ha="center", va="center", fontsize=15,
              fontweight="bold", color="white")
-    fig.text(0.06, 0.905, "WHO OWNS EACH ZONE", ha="left", va="center", fontsize=42,
+    fig.text(0.06, 0.905, title, ha="left", va="center", fontsize=42,
              fontweight="bold", color=_TIER_INK)
     fig.add_artist(plt.Line2D([0.06, 0.94], [0.866, 0.866], color="#cfc8ba", lw=1))
-    fig.text(0.065, 0.845, "MOST MADE FIELD GOALS BY ZONE", ha="left", va="center",
+    fig.text(0.065, 0.845, subtitle, ha="left", va="center",
              fontsize=13, fontweight="bold", color=_TIER_INK)
     fig.text(0.935, 0.845, season, ha="right", va="center", fontsize=13,
              fontweight="bold", color=_TIER_ACCENT)
@@ -1602,8 +1618,13 @@ def zone_leaders_chart(
                 bbox=dict(boxstyle="round,pad=0.18", fc=_TIER_BG, ec="none", alpha=0.85))
 
     # Leaderboard ------------------------------------------------------------
-    cols = [(0.065, "left", "ZONE"), (0.335, "left", "LEADER"), (0.655, "right", "FGM"),
-            (0.735, "right", "FG%"), (0.775, "left", "NEXT UP")]
+    assists = "AST" in leaders.columns
+    if assists:
+        cols = [(0.065, "left", "ZONE"), (0.335, "left", "LEADER"), (0.62, "right", "AST"),
+                (0.65, "left", "TOP TARGET"), (0.80, "left", "NEXT UP")]
+    else:
+        cols = [(0.065, "left", "ZONE"), (0.335, "left", "LEADER"), (0.655, "right", "FGM"),
+                (0.735, "right", "FG%"), (0.775, "left", "NEXT UP")]
     top_y, row_h = 0.378, 0.0222
     for x, ha, head in cols:
         fig.text(x, top_y, head, ha=ha, va="center", fontsize=10.5, fontweight="bold",
@@ -1617,6 +1638,14 @@ def zone_leaders_chart(
                  fontweight="bold", color=_TIER_INK)
         fig.text(0.335, y, f"{row['PLAYER_NAME']}  ", ha="left", va="center", fontsize=11.5,
                  color=_TIER_INK)
+        if assists:
+            fig.text(0.62, y, f"{row['AST']}", ha="right", va="center", fontsize=12,
+                     fontweight="bold", color=_TIER_ACCENT)
+            fig.text(0.65, y, f"{_short_name(row['TOP_TARGET']).title()} {row['TOP_TARGET_AST']}",
+                     ha="left", va="center", fontsize=10.5, color="#6b665d")
+            fig.text(0.80, y, f"{_short_name(row['RUNNER_UP']).title()} {row['RUNNER_UP_AST']}",
+                     ha="left", va="center", fontsize=10.5, color="#6b665d")
+            continue
         fig.text(0.655, y, f"{row['FGM']}", ha="right", va="center", fontsize=12,
                  fontweight="bold", color=_TIER_ACCENT)
         fig.text(0.735, y, f"{row['FGM'] / row['FGA'] * 100:.0f}%", ha="right", va="center",
